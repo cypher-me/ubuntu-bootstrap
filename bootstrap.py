@@ -130,3 +130,30 @@ import pwd
 def user_exists(username):
     try: pwd.getpwnam(username); return True
     except KeyError: return False
+
+# ── MODULE: System Update ─────────────────────────────────────
+
+def module_update(cfg, dry_run=False):
+    section("System Update")
+    run(["apt-get", "update",  "-qq"], dry_run=dry_run)
+    run(["apt-get", "upgrade", "-y", "-qq"], dry_run=dry_run)
+    run(["apt-get", "autoremove", "-y", "-qq"], dry_run=dry_run)
+    log.info(f"    {ok('✔')} System packages updated")
+    audit("system_update", "apt upgrade -y")
+    section_ok("System Update"); mark_complete("update")
+
+# ── MODULE: Essential Packages ────────────────────────────────
+
+ESSENTIAL_PACKAGES = [
+    "curl", "wget", "vim", "nano", "htop", "tree", "unzip", "zip",
+    "ca-certificates", "gnupg", "lsb-release", "software-properties-common",
+    "build-essential", "net-tools", "dnsutils", "tcpdump", "nmap",
+    "rsync", "cron", "logrotate", "ufw", "fail2ban",
+]
+
+def module_packages(cfg, dry_run=False):
+    section("Essential Packages")
+    log.info(f"    Installing {len(ESSENTIAL_PACKAGES)} packages…")
+    apt_install(*ESSENTIAL_PACKAGES, dry_run=dry_run)
+    log.info(f"    {ok('✔')} All essential packages installed")
+    section_ok("Essential Packages"); mark_complete("packages")
