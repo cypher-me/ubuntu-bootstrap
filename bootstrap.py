@@ -339,3 +339,26 @@ def module_ssh(cfg, dry_run=False):
     log.info(f"    {warn('⚠')}  Ensure SSH key is in authorized_keys before closing session!")
     audit("ssh_harden", f"port={ssh_port} root_login=no password_auth=no")
     section_ok("SSH Hardening"); mark_complete("ssh")
+
+# ── MODULE: UFW Firewall ──────────────────────────────────────
+
+def module_ufw(cfg, dry_run=False):
+    ssh_port    = cfg.get("ssh_port", 2222)
+    extra_ports = cfg.get("ufw_allowed_ports", [80, 443])
+    section("UFW Firewall")
+    run(["ufw","--force","reset"],          dry_run=dry_run)
+    run(["ufw","default","deny","incoming"],dry_run=dry_run)
+    run(["ufw","default","allow","outgoing"],dry_run=dry_run)
+    run(["ufw","allow",f"{ssh_port}/tcp","comment","SSH"], dry_run=dry_run)
+    log.info(f"    {ok('✔')} Allow SSH on port {ssh_port}/tcp")
+    for port in extra_ports:
+        run(["ufw","allow",f"{port}/tcp","comment",f"port-{port}"], dry_run=dry_run)
+        log.info(f"    {ok('✔')} Allow {port}/tcp")
+    run(["ufw","limit",f"{ssh_port}/tcp"], dry_run=dry_run)
+    log.info(f"    {ok('✔')} Rate limit on SSH port")
+    run(["ufw","--force","enable"], dry_run=dry_run)
+    if not dry_run:
+        r = run(["ufw","status","verbose"], check=False)
+        for line in r.stdout.splitlines(): log.info(f"    {dim(line)}")
+    audit("ufw_configure", f"ssh={ssh_port} extra={extra_ports} default=deny-in/allow-out")
+    section_ok("UFW Firewall"); mark_complete("ufw")
