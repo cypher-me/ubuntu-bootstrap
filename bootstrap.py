@@ -208,3 +208,44 @@ def module_user(cfg, dry_run=False):
     log.info(f"    {ok('✔')} User '{username}' created with sudo access")
     audit("user_create", username)
     section_ok("Admin User"); mark_complete("user")
+
+# ── MODULE: Docker ────────────────────────────────────────────
+
+def module_docker(cfg, dry_run=False):
+    section("Docker CE")
+    if shutil.which("docker") and not dry_run:
+        log.info(f"    {warn('⚠')} Docker already installed — skipping")
+        mark_complete("docker"); return
+    apt_install("ca-certificates", "curl", "gnupg", dry_run=dry_run)
+    keyring_dir = Path("/etc/apt/keyrings")
+    if not dry_run: keyring_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
+    log.info("    Fetching Docker GPG key…")
+    run("curl -fsSL https://download.docker.com/linux/ubuntu/gpg"
+        " | gpg --dearmor -o /etc/apt/keyrings/docker.gpg",
+        shell=True, dry_run=dry_run)
+    if not dry_run and Path("/etc/apt/keyrings/docker.gpg").exists():
+        os.chmod("/etc/apt/keyrings/docker.gpg", 0o644)
+    arch     = run(["dpkg", "--print-architecture"], check=False).stdout.strip() if not dry_run else "amd64"
+    codename = run(["lsb_release", "-cs"], check=False).stdout.strip() if not dry_run else "jammy"
+    docker_list = (f"deb [arch={arch} signed-by=/etc/apt/keyrings/docker.gpg] "
+                   f"https://download.docker.com/linux/ubuntu {codename} stable")
+    if not dry_run:
+        Path("/etc/apt/sources.list.d/docker.list").write_text(docker_list + "\n")
+    run(["apt-get", "update", "-qq"], dry_run=dry_run)
+    apt_install("docker-ce", "docker-ce-cli", "containerd.io",
+                "docker-buildx-plugin", "docker-compose-plugin", dry_run=dry_run)
+    service_enable("docker", dry_run=dry_run)
+    for u in (cfg.get("docker_users") or [cfg.get("admin_user","deploy")]):
+        if user_exists(u):
+            run(["usermod", "-aG", "docker", u], dry_run=dry_run)
+            log.info(f"    {ok('✔')} Added '{u}' to docker group")
+    daemon_cfg = {"log-driver":"json-file","log-opts":{"max-size":"10m","max-file":"3"},"live-restore":True}
+    if not dry_run:
+        Path("/etc/docker/daemon.json").parent.mkdir(exist_ok=True)
+        Path("/etc/docker/daemon.json").write_text(json.dumps(daemon_cfg, indent=2))
+    service_restart("docker", dry_run=dry_run)
+    if not dry_run:
+        r = run(["docker", "--version"], check=False)
+        log.info(f"    {ok('✔')} {r.stdout.strip()}")
+    audit("docker_install", "docker-ce with compose plugin")
+    section_ok("Docker CE"); mark_complete("docker")
