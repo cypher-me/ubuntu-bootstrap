@@ -157,3 +157,54 @@ def module_packages(cfg, dry_run=False):
     apt_install(*ESSENTIAL_PACKAGES, dry_run=dry_run)
     log.info(f"    {ok('✔')} All essential packages installed")
     section_ok("Essential Packages"); mark_complete("packages")
+
+# ── MODULE: Swap ──────────────────────────────────────────────
+
+def module_swap(cfg, dry_run=False):
+    size_mb = cfg.get("swap_size_mb", 2048)
+    section(f"Swap ({size_mb} MB)")
+    r = run(["swapon", "--show"], check=False)
+    if r.stdout.strip():
+        log.info(f"    {warn('⚠')} Swap already configured — skipping")
+        mark_complete("swap"); return
+    swap_file = Path("/swapfile")
+    run(["fallocate", "-l", f"{size_mb}M", str(swap_file)], dry_run=dry_run)
+    if not dry_run: os.chmod(swap_file, 0o600)
+    run(["mkswap", str(swap_file)], dry_run=dry_run)
+    run(["swapon", str(swap_file)], dry_run=dry_run)
+    fstab = Path("/etc/fstab")
+    if not dry_run and "/swapfile" not in fstab.read_text():
+        backup_file("/etc/fstab")
+        with open(fstab, "a") as f: f.write("\n/swapfile none swap sw 0 0\n")
+    run(["sysctl", "vm.swappiness=10"], dry_run=dry_run)
+    if not dry_run:
+        Path("/etc/sysctl.d/99-swappiness.conf").write_text("vm.swappiness=10\nvm.vfs_cache_pressure=50\n")
+    log.info(f"    {ok('✔')} {size_mb} MB swap created at /swapfile")
+    audit("swap_create", f"{size_mb}MB")
+    section_ok("Swap"); mark_complete("swap")
+
+# ── MODULE: Admin User ────────────────────────────────────────
+
+def module_user(cfg, dry_run=False):
+    username = cfg.get("admin_user", "deploy")
+    password = cfg.get("admin_password", "")
+    section(f"Admin User: {username}")
+    if user_exists(username):
+        log.info(f"    {warn('⚠')} User '{username}' already exists — skipping")
+        mark_complete("user"); return
+    run(["useradd", "-m", "-s", "/bin/bash", "-c", f"{username} admin account", username], dry_run=dry_run)
+    if password and not dry_run:
+        subprocess.run(["chpasswd"], input=f"{username}:{password}", capture_output=True, text=True)
+    run(["usermod", "-aG", "sudo", username], dry_run=dry_run)
+    ssh_dir = Path(f"/home/{username}/.ssh")
+    if not dry_run:
+        ssh_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (ssh_dir / "authorized_keys").touch(mode=0o600)
+        shutil.chown(str(ssh_dir), user=username, group=username)
+        shutil.chown(str(ssh_dir / "authorized_keys"), user=username, group=username)
+        sudoers_file = Path(f"/etc/sudoers.d/{username}")
+        sudoers_file.write_text(f"{username} ALL=(ALL) NOPASSWD:ALL\n")
+        os.chmod(sudoers_file, 0o440)
+    log.info(f"    {ok('✔')} User '{username}' created with sudo access")
+    audit("user_create", username)
+    section_ok("Admin User"); mark_complete("user")
