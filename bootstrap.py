@@ -249,3 +249,93 @@ def module_docker(cfg, dry_run=False):
         log.info(f"    {ok('✔')} {r.stdout.strip()}")
     audit("docker_install", "docker-ce with compose plugin")
     section_ok("Docker CE"); mark_complete("docker")
+
+import textwrap
+
+# ── MODULE: Git ───────────────────────────────────────────────
+
+def module_git(cfg, dry_run=False):
+    section("Git")
+    apt_install("git", dry_run=dry_run)
+    name  = cfg.get("git_user_name", "")
+    email = cfg.get("git_user_email", "")
+    if name:  run(["git","config","--global","user.name",  name],  dry_run=dry_run)
+    if email: run(["git","config","--global","user.email", email], dry_run=dry_run)
+    global_gitconfig = textwrap.dedent("""\
+        [core]
+            editor = vim
+            autocrlf = input
+        [pull]
+            rebase = false
+        [init]
+            defaultBranch = main
+        [color]
+            ui = auto
+        [alias]
+            st = status
+            co = checkout
+            br = branch
+            lg = log --oneline --graph --decorate
+    """)
+    gitconfig_path = Path("/root/.gitconfig")
+    if not dry_run:
+        if gitconfig_path.exists(): backup_file(str(gitconfig_path))
+        gitconfig_path.write_text(global_gitconfig)
+    r = run(["git", "--version"], check=False)
+    log.info(f"    {ok('✔')} {r.stdout.strip() if not dry_run else 'git installed'}")
+    audit("git_install", f"name={name} email={email}")
+    section_ok("Git"); mark_complete("git")
+
+# ── MODULE: SSH Hardening ─────────────────────────────────────
+
+SSH_CONFIG = """\
+# SSH Hardening — managed by bootstrap.py
+Protocol 2
+Port {ssh_port}
+PermitRootLogin no
+PasswordAuthentication no
+ChallengeResponseAuthentication no
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+MaxAuthTries 3
+MaxSessions 10
+LoginGraceTime 30
+ClientAliveInterval 300
+ClientAliveCountMax 2
+X11Forwarding no
+AllowAgentForwarding no
+AllowTcpForwarding no
+PermitTunnel no
+GatewayPorts no
+PermitEmptyPasswords no
+IgnoreRhosts yes
+SyslogFacility AUTH
+LogLevel VERBOSE
+{allow_users_line}
+"""
+
+def module_ssh(cfg, dry_run=False):
+    ssh_port   = cfg.get("ssh_port", 2222)
+    allow_list = cfg.get("ssh_allow_users", [])
+    section(f"SSH Hardening (port {ssh_port})")
+    backup_file("/etc/ssh/sshd_config")
+    allow_line = f"AllowUsers {' '.join(allow_list)}" if allow_list else "# AllowUsers (not restricted)"
+    config_content = SSH_CONFIG.format(ssh_port=ssh_port, allow_users_line=allow_line)
+    if not dry_run: Path("/etc/ssh/sshd_config").write_text(config_content)
+    for key_type in ("rsa","ed25519","ecdsa"):
+        key_file = f"/etc/ssh/ssh_host_{key_type}_key"
+        if not Path(key_file).exists():
+            run(["ssh-keygen","-t",key_type,"-f",key_file,"-N",""], dry_run=dry_run)
+    r = run(["sshd","-t","-f","/etc/ssh/sshd_config"], check=False)
+    if r.returncode != 0 and not dry_run:
+        log.error(f"    sshd config validation failed: {r.stderr}")
+        bak = load_state().get("backups",{}).get("/etc/ssh/sshd_config")
+        if bak and Path(bak).exists(): shutil.copy2(bak, "/etc/ssh/sshd_config")
+        return
+    service_restart("ssh", dry_run=dry_run)
+    log.info(f"    {ok('✔')} Root login disabled")
+    log.info(f"    {ok('✔')} Password auth disabled")
+    log.info(f"    {ok('✔')} SSH port set to {ssh_port}")
+    log.info(f"    {warn('⚠')}  Ensure SSH key is in authorized_keys before closing session!")
+    audit("ssh_harden", f"port={ssh_port} root_login=no password_auth=no")
+    section_ok("SSH Hardening"); mark_complete("ssh")
