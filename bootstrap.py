@@ -478,3 +478,65 @@ def module_hostname(cfg, dry_run=False):
     log.info(f"    {ok('✔')} NTP sync enabled")
     audit("timezone_set", timezone)
     section_ok("Hostname & Timezone"); mark_complete("hostname")
+
+# ── Module registry ───────────────────────────────────────────
+
+MODULES = {
+    "update":     module_update,
+    "packages":   module_packages,
+    "swap":       module_swap,
+    "user":       module_user,
+    "docker":     module_docker,
+    "git":        module_git,
+    "ssh":        module_ssh,
+    "ufw":        module_ufw,
+    "monitoring": module_monitoring,
+    "systemd":    module_systemd,
+    "hostname":   module_hostname,
+}
+
+DEFAULT_CONFIG = {
+    "hostname":"", "timezone":"UTC", "ssh_port":2222,
+    "ssh_allow_users":[], "admin_user":"deploy", "admin_password":"",
+    "swap_size_mb":2048, "ufw_allowed_ports":[80,443], "docker_users":[],
+    "git_user_name":"", "git_user_email":"",
+    "install_netdata":False, "install_logwatch":True, "install_fail2ban":True,
+    "modules": list(MODULES.keys()),
+}
+
+def load_config(path=None):
+    cfg = dict(DEFAULT_CONFIG)
+    if path:
+        try: cfg.update(json.loads(Path(path).read_text())); log.info(f"  Config: {path}")
+        except Exception as e: log.error(f"Config load failed: {e}"); sys.exit(1)
+    return cfg
+
+def cmd_bootstrap(args, cfg):
+    modules = [m.strip() for m in args.module.split(",")] if args.module else cfg.get("modules", list(MODULES.keys()))
+    for m in modules:
+        if m not in MODULES: log.error(f"Unknown module '{m}'"); sys.exit(1)
+    dry_run = args.dry_run
+    if dry_run: log.info(c(YELLOW+BOLD, "\n  ⚠  DRY-RUN MODE — no changes will be made\n"))
+    log.info(c(BOLD+CYAN, f"\n  ╔══ Bootstrap starting {'═'*38}"))
+    log.info(f"  ║  Host    : {socket.gethostname()}")
+    log.info(f"  ║  Modules : {', '.join(modules)}")
+    log.info(c(BOLD+CYAN, f"  ╚{'═'*59}"))
+    t_start = time.time(); failed = []
+    for module in modules:
+        if is_complete(module) and not args.force:
+            log.info(f"\n  {warn('⊙')} {module} — already complete (use --force to re-run)"); continue
+        try:
+            MODULES[module](cfg, dry_run=dry_run)
+        except RunError as e:
+            log.error(f"\n  {err('✗')} Module '{module}' FAILED: {e}")
+            audit(f"module_{module}", str(e), status="error"); failed.append(module)
+            if not args.continue_on_error: break
+    elapsed = round(time.time()-t_start, 1)
+    log.info(c(BOLD+CYAN, f"\n  ╔══ Bootstrap complete {'═'*37}"))
+    log.info(f"  ║  Modules OK : {ok(str(len(modules)-len(failed)))}/{len(modules)}")
+    if failed: log.info(f"  ║  Failed     : {err(', '.join(failed))}")
+    log.info(f"  ║  Time taken : {elapsed}s")
+    log.info(c(BOLD+CYAN, f"  ╚{'═'*59}\n"))
+    if cfg.get("ssh_port") != 22:
+        log.info(warn(f"  ⚠  SSH port changed to {cfg['ssh_port']} — update your SSH config!"))
+    log.info(warn("  ⚠  Reboot recommended to apply all kernel/sysctl settings."))
