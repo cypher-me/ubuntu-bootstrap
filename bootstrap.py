@@ -540,3 +540,48 @@ def cmd_bootstrap(args, cfg):
     if cfg.get("ssh_port") != 22:
         log.info(warn(f"  ⚠  SSH port changed to {cfg['ssh_port']} — update your SSH config!"))
     log.info(warn("  ⚠  Reboot recommended to apply all kernel/sysctl settings."))
+
+def cmd_status(args, cfg):
+    state = load_state(); complete = state.get("completed", [])
+    print(c(BOLD+CYAN, f"\n  ╔══ Bootstrap Status {'═'*39}"))
+    print(f"  ║  Hostname : {socket.gethostname()}")
+    print(f"  ║  OS       : {platform.version()[:50]}")
+    print(c(BOLD+CYAN, f"  ╠{'═'*59}"))
+    for name in MODULES:
+        done = name in complete
+        icon = ok("✔ done    ") if done else warn("○ pending ")
+        print(f"  ║  {icon}  {name}")
+    print(c(BOLD+CYAN, f"  ╠{'═'*59}"))
+    checks = {
+        "docker":   shutil.which("docker") is not None,
+        "git":      shutil.which("git") is not None,
+        "ufw":      run_ok(["ufw","status"]),
+        "fail2ban": run_ok(["systemctl","is-active","fail2ban"]),
+        "swap":     Path("/swapfile").exists(),
+    }
+    for name, ok_flag in checks.items():
+        icon = ok("✔") if ok_flag else err("✗")
+        print(f"  ║  {icon}  {name}")
+    print(c(BOLD+CYAN, f"  ╚{'═'*59}\n"))
+
+def cmd_rollback(args, cfg):
+    module = args.rollback_module; state = load_state(); baks = state.get("backups", {})
+    module_files = {
+        "ssh":      ["/etc/ssh/sshd_config"],
+        "hostname": ["/etc/hosts","/etc/hostname"],
+        "swap":     ["/etc/fstab"],
+        "git":      ["/root/.gitconfig"],
+    }
+    files = module_files.get(module, [])
+    if not files: log.warning(f"No rollback data for '{module}'."); return
+    restored = 0
+    for f in files:
+        bak = baks.get(f)
+        if bak and Path(bak).exists():
+            shutil.copy2(bak, f); log.info(f"  {ok('✔')} Restored {f}"); restored += 1
+        else:
+            log.warning(f"  No backup found for {f}")
+    if restored and module == "ssh": run_ok(["systemctl","restart","ssh"])
+    if module in state["completed"]:
+        state["completed"].remove(module); save_state(state)
+    audit("rollback", module)
