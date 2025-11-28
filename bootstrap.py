@@ -453,3 +453,28 @@ def module_systemd(cfg, dry_run=False):
         run(["systemctl","restart","systemd-journald"], check=False)
     log.info(f"    {ok('✔')} journald configured (persistent, 500M max)")
     section_ok("systemd / System Hardening"); mark_complete("systemd")
+
+# ── MODULE: Hostname & Timezone ───────────────────────────────
+
+def module_hostname(cfg, dry_run=False):
+    hostname = cfg.get("hostname", "")
+    timezone = cfg.get("timezone", "UTC")
+    section("Hostname & Timezone")
+    if hostname:
+        run(["hostnamectl","set-hostname",hostname], dry_run=dry_run)
+        hosts_path = Path("/etc/hosts")
+        if not dry_run:
+            backup_file("/etc/hosts")
+            content = hosts_path.read_text()
+            content = re.sub(r"^127\.0\.1\.1\s+.*$", f"127.0.1.1 {hostname}",
+                             content, flags=re.MULTILINE)
+            if "127.0.1.1" not in content: content += f"\n127.0.1.1 {hostname}\n"
+            hosts_path.write_text(content)
+        log.info(f"    {ok('✔')} Hostname set to '{hostname}'")
+        audit("hostname_set", hostname)
+    run(["timedatectl","set-timezone",timezone], dry_run=dry_run)
+    run(["timedatectl","set-ntp","true"],        dry_run=dry_run)
+    log.info(f"    {ok('✔')} Timezone set to {timezone}")
+    log.info(f"    {ok('✔')} NTP sync enabled")
+    audit("timezone_set", timezone)
+    section_ok("Hostname & Timezone"); mark_complete("hostname")
