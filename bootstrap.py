@@ -585,3 +585,49 @@ def cmd_rollback(args, cfg):
     if module in state["completed"]:
         state["completed"].remove(module); save_state(state)
     audit("rollback", module)
+
+import argparse
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="bootstrap",
+        description="🚀 Ubuntu Server Infrastructure Bootstrap Tool",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Examples:\n"
+            "  sudo python3 bootstrap.py                     # full run\n"
+            "  sudo python3 bootstrap.py --dry-run           # preview\n"
+            "  sudo python3 bootstrap.py --module ssh,ufw    # specific modules\n"
+            "  sudo python3 bootstrap.py status              # show state\n"
+            "  sudo python3 bootstrap.py rollback ssh        # undo ssh config\n"
+        ),
+    )
+    parser.add_argument("--config",  "-c", metavar="FILE")
+    parser.add_argument("--module",  "-m", metavar="NAMES")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--force",   action="store_true")
+    parser.add_argument("--continue-on-error", action="store_true")
+    parser.add_argument("--verbose", "-v", action="store_true")
+    parser.add_argument("--version", action="version", version=f"bootstrap {VERSION}")
+    sub = parser.add_subparsers(dest="subcommand")
+    sub.add_parser("status", help="Show bootstrap state and live checks")
+    p_rb = sub.add_parser("rollback", help="Restore backed-up config for a module")
+    p_rb.add_argument("rollback_module", choices=list(MODULES.keys()), metavar="MODULE")
+    return parser
+
+def require_ubuntu():
+    info = platform.freedesktop_os_release() if hasattr(platform,"freedesktop_os_release") else {}
+    if info.get("ID","").lower() not in ("ubuntu","debian",""):
+        log.warning("Targeting Ubuntu/Debian. Proceed with caution on other distros.")
+
+def main():
+    require_root(); require_ubuntu()
+    parser = build_parser(); args = parser.parse_args()
+    setup_logging(verbose=getattr(args,"verbose",False))
+    cfg = load_config(getattr(args,"config",None))
+    if args.subcommand == "status":        cmd_status(args, cfg)
+    elif args.subcommand == "rollback":    cmd_rollback(args, cfg)
+    else:                                  cmd_bootstrap(args, cfg)
+
+if __name__ == "__main__":
+    main()
