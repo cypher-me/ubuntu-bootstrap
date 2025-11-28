@@ -362,3 +362,49 @@ def module_ufw(cfg, dry_run=False):
         for line in r.stdout.splitlines(): log.info(f"    {dim(line)}")
     audit("ufw_configure", f"ssh={ssh_port} extra={extra_ports} default=deny-in/allow-out")
     section_ok("UFW Firewall"); mark_complete("ufw")
+
+# ── MODULE: Monitoring ────────────────────────────────────────
+
+def module_monitoring(cfg, dry_run=False):
+    section("Monitoring Agents")
+    if cfg.get("install_fail2ban", True):
+        apt_install("fail2ban", dry_run=dry_run)
+        jail_local = textwrap.dedent(f"""\
+            [DEFAULT]
+            bantime  = 3600
+            findtime = 600
+            maxretry = 5
+            backend  = systemd
+
+            [sshd]
+            enabled  = true
+            port     = {cfg.get('ssh_port', 2222)}
+            logpath  = %(sshd_log)s
+        """)
+        if not dry_run:
+            backup_file("/etc/fail2ban/jail.local")
+            Path("/etc/fail2ban/jail.local").write_text(jail_local)
+        service_enable("fail2ban", dry_run=dry_run)
+        log.info(f"    {ok('✔')} fail2ban configured (5 retries / 1h ban)")
+        audit("fail2ban_install", f"ssh_port={cfg.get('ssh_port',2222)}")
+    if cfg.get("install_logwatch", True):
+        apt_install("logwatch", dry_run=dry_run)
+        logwatch_conf = "Output = mail\nFormat = html\nRange = yesterday\nDetail = Low\nService = All\n"
+        if not dry_run:
+            Path("/etc/logwatch/conf/logwatch.conf").write_text(logwatch_conf)
+        log.info(f"    {ok('✔')} logwatch installed")
+        audit("logwatch_install", "daily digest")
+    if cfg.get("install_netdata", False):
+        log.info("    Installing Netdata…")
+        run("curl -fsSL https://my-netdata.io/kickstart.sh | bash -s -- --non-interactive --no-updates",
+            shell=True, dry_run=dry_run, timeout=300)
+        log.info(f"    {ok('✔')} Netdata installed (http://<server>:19999)")
+        audit("netdata_install", "kickstart.sh")
+    apt_install("sysstat", dry_run=dry_run)
+    if not dry_run:
+        cfg_path = Path("/etc/default/sysstat")
+        if cfg_path.exists():
+            cfg_path.write_text(cfg_path.read_text().replace('ENABLED="false"','ENABLED="true"'))
+    service_enable("sysstat", dry_run=dry_run)
+    log.info(f"    {ok('✔')} sysstat (sar/iostat) enabled")
+    section_ok("Monitoring"); mark_complete("monitoring")
