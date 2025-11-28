@@ -408,3 +408,48 @@ def module_monitoring(cfg, dry_run=False):
     service_enable("sysstat", dry_run=dry_run)
     log.info(f"    {ok('✔')} sysstat (sar/iostat) enabled")
     section_ok("Monitoring"); mark_complete("monitoring")
+
+# ── MODULE: systemd / Kernel Hardening ───────────────────────
+
+def module_systemd(cfg, dry_run=False):
+    section("systemd / System Hardening")
+    sysctl_rules = textwrap.dedent("""\
+        # bootstrap.py sysctl hardening
+        net.ipv4.conf.all.accept_redirects = 0
+        net.ipv4.conf.default.accept_redirects = 0
+        net.ipv4.conf.all.send_redirects = 0
+        net.ipv4.conf.all.accept_source_route = 0
+        net.ipv4.icmp_echo_ignore_broadcasts = 1
+        net.ipv4.icmp_ignore_bogus_error_responses = 1
+        net.ipv4.conf.all.rp_filter = 1
+        net.ipv4.tcp_syncookies = 1
+        net.ipv4.tcp_timestamps = 0
+        kernel.randomize_va_space = 2
+        fs.protected_hardlinks = 1
+        fs.protected_symlinks = 1
+        net.core.somaxconn = 65535
+        net.ipv4.tcp_max_syn_backlog = 8096
+    """)
+    sysctl_path = Path("/etc/sysctl.d/99-bootstrap-hardening.conf")
+    if not dry_run:
+        sysctl_path.write_text(sysctl_rules)
+        run(["sysctl","--system"], check=False)
+    log.info(f"    {ok('✔')} sysctl hardening applied")
+    audit("sysctl_harden", str(sysctl_path))
+    for svc in ("avahi-daemon","cups","bluetooth"):
+        r = run(["systemctl","is-active",svc], check=False)
+        if r.returncode == 0:
+            run(["systemctl","disable","--now",svc], dry_run=dry_run, check=False)
+            log.info(f"    {ok('✔')} Disabled {svc}")
+    apt_install("unattended-upgrades", dry_run=dry_run)
+    run(["dpkg-reconfigure","-plow","unattended-upgrades"], dry_run=dry_run, check=False)
+    service_enable("unattended-upgrades", dry_run=dry_run)
+    log.info(f"    {ok('✔')} Unattended security upgrades enabled")
+    journald_conf = "[Journal]\nStorage=persistent\nCompress=yes\nSystemMaxUse=500M\nMaxFileSec=1month\nForwardToSyslog=yes\n"
+    journald_path = Path("/etc/systemd/journald.conf.d/bootstrap.conf")
+    if not dry_run:
+        journald_path.parent.mkdir(exist_ok=True)
+        journald_path.write_text(journald_conf)
+        run(["systemctl","restart","systemd-journald"], check=False)
+    log.info(f"    {ok('✔')} journald configured (persistent, 500M max)")
+    section_ok("systemd / System Hardening"); mark_complete("systemd")
